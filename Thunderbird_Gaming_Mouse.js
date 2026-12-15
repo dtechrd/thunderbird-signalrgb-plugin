@@ -1,3 +1,16 @@
+/**
+ * Thunderbird Gaming Mouse (C70) - Open Source SignalRGB Plugin
+ *
+ * Verified hardware & firmware details:
+ * - MCU Vendor: Sino Wealth Electronic Ltd. (Sinowealth, VID 0x258A)
+ * - Device: Thunderbird Gaming Mouse (PID 0x0012, OEM model "c70" / "007")
+ * - USB Strings: Manufacturer "SN TECH", Product "USBGamingMouse", Firmware "FRC-ZMA-V1.0.0.0"
+ * - Control Endpoint: MI_01 / COL02, UsagePage 0xFFA0, Usage 0x0001
+ * - Protocol: 64-byte HID Feature Report (Report ID 0x03), WriteProp (0x06),
+ *             0xBB 0xAA header, register 0x2A (pLights1).
+ *             Note: register 0x17 (gLights) was tested and does not control the LED on FRC-ZMA-V1.0.0.0.
+ */
+
 export function Name() { return "Thunderbird Gaming Mouse (C70)"; }
 export function VendorId() { return 0x258A; }
 export function ProductId() { return 0x0012; }
@@ -14,7 +27,6 @@ LightingMode:readonly
 forcedColor:readonly
 hardwareBrightness:readonly
 hardwareSpeed:readonly
-lightTarget:readonly
 minUpdateIntervalMs:readonly
 colorDeadzone:readonly
 */
@@ -68,15 +80,6 @@ export function ControllableParameters() {
 			default: "Medium (3)",
 		},
 		{
-			property: "lightTarget",
-			group: "settings",
-			label: "Light Register",
-			description: "Target HID property register: Profile Light (0x2A / pLights1) or Global Light (0x17 / gLights)",
-			type: "combobox",
-			values: ["Profile Light (0x2A)", "Global Light (0x17)"],
-			default: "Profile Light (0x2A)",
-		},
-		{
 			property: "minUpdateIntervalMs",
 			group: "settings",
 			label: "Min Update Interval (ms)",
@@ -127,8 +130,8 @@ const REPORT_LENGTH = 64;
 const CMD_WRITE_PROP = 0x06;
 const PAYLOAD_LENGTH = 0x0A;
 
+// pLights1 (index 42 = 0x2A). Register 0x17 (gLights) has no effect on FRC-ZMA-V1.0.0.0.
 const PARAM_PROFILE_LIGHT = 0x2A;
-const PARAM_GLOBAL_LIGHT = 0x17;
 
 const MODE_OFF = 0x00;
 const MODE_CONSTANT = 0x01;
@@ -145,11 +148,6 @@ const speedMap = {
 	"Slow (5)": 5,
 	"Medium (3)": 3,
 	"Fast (1)": 1,
-};
-
-const paramIdMap = {
-	"Profile Light (0x2A)": PARAM_PROFILE_LIGHT,
-	"Global Light (0x17)": PARAM_GLOBAL_LIGHT,
 };
 
 let lastState = null;
@@ -172,7 +170,6 @@ export function Shutdown(SystemSuspending) {
 function sendColors(overrideColor, forceSend) {
 	const brightness = brightnessMap[hardwareBrightness] || 3;
 	const speed = speedMap[hardwareSpeed] || 3;
-	const paramId = paramIdMap[lightTarget] || PARAM_PROFILE_LIGHT;
 
 	let rgb;
 	let mode;
@@ -202,8 +199,7 @@ function sendColors(overrideColor, forceSend) {
 		const sameConfig =
 			lastState.mode === mode &&
 			lastState.brightness === brightness &&
-			lastState.speed === speed &&
-			lastState.paramId === paramId;
+			lastState.speed === speed;
 
 		if (sameConfig && mode === MODE_COLOR_SHIFT) {
 			return;
@@ -225,23 +221,23 @@ function sendColors(overrideColor, forceSend) {
 		}
 	}
 
-	const packet = buildLightPacket(r, g, b, mode, brightness, speed, paramId);
+	const packet = buildLightPacket(r, g, b, mode, brightness, speed);
 	device.send_report(packet, REPORT_LENGTH);
 
-	lastState = { r, g, b, mode, brightness, speed, paramId };
+	lastState = { r, g, b, mode, brightness, speed };
 	lastSendTimestamp = Date.now();
 }
 
-function buildLightPacket(r, g, b, mode, brightness, speed, paramId) {
+function buildLightPacket(r, g, b, mode, brightness, speed) {
 	const packet = new Array(REPORT_LENGTH).fill(0);
 
-	// Header: Report ID (0x03), WriteProp (0x06), Magic (0xBB 0xAA), ParamID (LE), PayloadLen (10 LE)
+	// Header: Report ID (0x03), WriteProp (0x06), Magic (0xBB 0xAA), ParamID (0x2A LE), PayloadLen (10 LE)
 	packet[0] = REPORT_ID;
 	packet[1] = CMD_WRITE_PROP;
 	packet[2] = 0xBB;
 	packet[3] = 0xAA;
-	packet[4] = paramId & 0xFF;
-	packet[5] = (paramId >> 8) & 0xFF;
+	packet[4] = PARAM_PROFILE_LIGHT & 0xFF;
+	packet[5] = (PARAM_PROFILE_LIGHT >> 8) & 0xFF;
 	packet[6] = PAYLOAD_LENGTH & 0xFF;
 	packet[7] = (PAYLOAD_LENGTH >> 8) & 0xFF;
 
